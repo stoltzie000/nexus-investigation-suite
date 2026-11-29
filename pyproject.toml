@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nexus-investigation-suite"
+version = "0.1.0"
+description = "Local-first foundation for two separate, source-grounded research databases"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+nexus = "nexus.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

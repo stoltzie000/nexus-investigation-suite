@@ -1,0 +1,244 @@
+"""Program-isolated SQLite storage with source-to-claim provenance."""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+import uuid
+from datetime import date, datetime, timezone
+from pathlib import Path
+from urllib.parse import urlparse
+
+PROGRAMS = {"cold-case", "conspiracy"}
+CLAIM_TYPES = {"reported_fact", "official_conclusion", "lead", "hypothesis", "counterevidence"}
+SOURCE_RELATIONS = {"supports", "contradicts", "contextualizes"}
+DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS app_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS records (
+    id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '', jurisdiction TEXT NOT NULL DEFAULT '',
+    incident_date TEXT, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sources (
+    id TEXT PRIMARY KEY, title TEXT NOT NULL, publisher TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL, publication_date TEXT, event_date TEXT,
+    accessed_at TEXT NOT NULL, archive_url TEXT NOT NULL DEFAULT '',
+    sha256 TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS claims (
+    id TEXT PRIMARY KEY, record_id TEXT NOT NULL REFERENCES records(id) ON DELETE CASCADE,
+    statement TEXT NOT NULL,
+    claim_type TEXT NOT NULL CHECK (claim_type IN
+      ('reported_fact','official_conclusion','lead','hypothesis','counterevidence')),
+    status TEXT NOT NULL DEFAULT 'unreviewed' CHECK (status IN
+      ('unreviewed','accepted','contested','rejected','withdrawn')),
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS claim_sources (
+    claim_id TEXT NOT NULL REFERENCES claims(id) ON DELETE CASCADE,
+    source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE RESTRICT,
+    relation TEXT NOT NULL CHECK (relation IN ('supports','contradicts','contextualizes')),
+    passage TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (claim_id, source_id, relation)
+);
+CREATE TABLE IF NOT EXISTS review_events (
+    id TEXT PRIMARY KEY, object_type TEXT NOT NULL, object_id TEXT NOT NULL,
+    action TEXT NOT NULL, rationale TEXT NOT NULL DEFAULT '',
+    actor TEXT NOT NULL DEFAULT 'local-user', created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_claims_record ON claims(record_id);
+CREATE INDEX IF NOT EXISTS idx_sources_publication_date ON sources(publication_date);
+CREATE INDEX IF NOT EXISTS idx_events_object ON review_events(object_type, object_id, created_at);
+CREATE TRIGGER IF NOT EXISTS review_events_no_update
+BEFORE UPDATE ON review_events BEGIN SELECT RAISE(ABORT, 'review events are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS review_events_no_delete
+BEFORE DELETE ON review_events BEGIN SELECT RAISE(ABORT, 'review events are immutable'); END;
+"""
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def validate_date(value: str | None, field: str) -> str | None:
+    if value in (None, ""):
+        return None
+    if not DATE_PATTERN.fullmatch(value):
+        raise ValueError(f"{field} must use YYYY-MM-DD")
+    date.fromisoformat(value)
+    return value
+
+
+def validate_sha256(value: str) -> str:
+    if value and not re.fullmatch(r"[0-9a-fA-F]{64}", value):
+        raise ValueError("sha256 must contain exactly 64 hexadecimal characters")
+    return value.lower()
+
+
+class Store:
+    """A Store is bound to one program and refuses a mismatched database."""
+
+    def __init__(self, program: str, path: str | Path | None = None) -> None:
+        if program not in PROGRAMS:
+            raise ValueError(f"program must be one of: {', '.join(sorted(PROGRAMS))}")
+        self.program = program
+        self.path = Path(path) if path else Path.home() / ".nexus-investigation-suite" / f"{program}.sqlite3"
+
+    def connect(self) -> sqlite3.Connection:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        db = sqlite3.connect(self.path)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys = ON")
+        return db
+
+    def initialize(self) -> None:
+        with self.connect() as db:
+            exists = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='app_metadata'"
+            ).fetchone()
+            if exists:
+                bound = db.execute(
+                    "SELECT value FROM app_metadata WHERE key='program'"
+                ).fetchone()
+                if bound and bound["value"] != self.program:
+                    raise ValueError(
+                        f"database belongs to {bound['value']}; refusing to open it as {self.program}"
+                    )
+            db.executescript(SCHEMA)
+            db.execute("INSERT OR IGNORE INTO app_metadata VALUES('program', ?)", (self.program,))
+            db.execute("INSERT OR IGNORE INTO app_metadata VALUES('schema_version', '1')")
+
+    @staticmethod
+    def _event(db: sqlite3.Connection, object_type: str, object_id: str,
+               action: str, rationale: str = "") -> None:
+        db.execute(
+            """INSERT INTO review_events
+               (id, object_type, object_id, action, rationale, created_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (str(uuid.uuid4()), object_type, object_id, action, rationale, utc_now()),
+        )
+
+    def add_record(self, title: str, kind: str, description: str = "",
+                   jurisdiction: str = "", incident_date: str | None = None) -> str:
+        self.initialize()
+        if not title.strip() or not kind.strip():
+            raise ValueError("title and kind are required")
+        incident_date = validate_date(incident_date, "incident_date")
+        record_id = str(uuid.uuid4())
+        with self.connect() as db:
+            db.execute(
+                """INSERT INTO records
+                   (id, kind, title, description, jurisdiction, incident_date, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (record_id, kind.strip(), title.strip(), description.strip(),
+                 jurisdiction.strip(), incident_date, utc_now()),
+            )
+            self._event(db, "record", record_id, "created")
+        return record_id
+
+    def add_source(self, title: str, url: str, publisher: str = "",
+                   publication_date: str | None = None, event_date: str | None = None,
+                   archive_url: str = "", sha256: str = "", notes: str = "") -> str:
+        self.initialize()
+        parsed = urlparse(url)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("url must be an absolute http(s) URL")
+        if archive_url:
+            archived = urlparse(archive_url)
+            if archived.scheme not in {"http", "https"} or not archived.netloc:
+                raise ValueError("archive_url must be an absolute http(s) URL")
+        if not title.strip():
+            raise ValueError("title is required")
+        publication_date = validate_date(publication_date, "publication_date")
+        event_date = validate_date(event_date, "event_date")
+        sha256 = validate_sha256(sha256)
+        source_id = str(uuid.uuid4())
+        with self.connect() as db:
+            db.execute(
+                """INSERT INTO sources
+                   (id, title, publisher, url, publication_date, event_date, accessed_at,
+                    archive_url, sha256, notes, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (source_id, title.strip(), publisher.strip(), url, publication_date,
+                 event_date, utc_now(), archive_url, sha256, notes.strip(), utc_now()),
+            )
+            self._event(db, "source", source_id, "created")
+        return source_id
+
+    def add_claim(self, record_id: str, statement: str, claim_type: str,
+                  status: str = "unreviewed") -> str:
+        self.initialize()
+        if claim_type not in CLAIM_TYPES:
+            raise ValueError(f"claim_type must be one of: {', '.join(sorted(CLAIM_TYPES))}")
+        if status not in {"unreviewed", "accepted", "contested", "rejected", "withdrawn"}:
+            raise ValueError("invalid status")
+        if not statement.strip():
+            raise ValueError("statement is required")
+        claim_id = str(uuid.uuid4())
+        with self.connect() as db:
+            if not db.execute("SELECT 1 FROM records WHERE id=?", (record_id,)).fetchone():
+                raise ValueError("record_id does not exist in this program database")
+            db.execute(
+                """INSERT INTO claims(id, record_id, statement, claim_type, status, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (claim_id, record_id, statement.strip(), claim_type, status, utc_now()),
+            )
+            self._event(db, "claim", claim_id, "created")
+        return claim_id
+
+    def link_source(self, claim_id: str, source_id: str, relation: str,
+                    passage: str = "") -> None:
+        self.initialize()
+        if relation not in SOURCE_RELATIONS:
+            raise ValueError(f"relation must be one of: {', '.join(sorted(SOURCE_RELATIONS))}")
+        with self.connect() as db:
+            if not db.execute("SELECT 1 FROM claims WHERE id=?", (claim_id,)).fetchone():
+                raise ValueError("claim_id does not exist in this program database")
+            if not db.execute("SELECT 1 FROM sources WHERE id=?", (source_id,)).fetchone():
+                raise ValueError("source_id does not exist in this program database")
+            db.execute(
+                "INSERT INTO claim_sources(claim_id, source_id, relation, passage) VALUES (?, ?, ?, ?)",
+                (claim_id, source_id, relation, passage.strip()),
+            )
+            self._event(db, "claim", claim_id, "source_linked",
+                        json.dumps({"source_id": source_id, "relation": relation}))
+
+    def show_record(self, record_id: str) -> dict:
+        self.initialize()
+        with self.connect() as db:
+            record = db.execute("SELECT * FROM records WHERE id=?", (record_id,)).fetchone()
+            if not record:
+                raise ValueError("record_id does not exist in this program database")
+            result = dict(record)
+            result["claims"] = []
+            object_ids = {record_id}
+            claims = db.execute(
+                "SELECT * FROM claims WHERE record_id=? ORDER BY created_at", (record_id,)
+            ).fetchall()
+            for claim in claims:
+                item = dict(claim)
+                object_ids.add(claim["id"])
+                item["sources"] = []
+                for source in db.execute(
+                    """SELECT s.*, cs.relation, cs.passage
+                       FROM claim_sources cs JOIN sources s ON s.id=cs.source_id
+                       WHERE cs.claim_id=? ORDER BY s.publication_date, s.title""",
+                    (claim["id"],),
+                ).fetchall():
+                    source_item = dict(source)
+                    object_ids.add(source["id"])
+                    item["sources"].append(source_item)
+                result["claims"].append(item)
+            marks = ",".join("?" for _ in object_ids)
+            result["review_events"] = [
+                dict(event) for event in db.execute(
+                    f"""SELECT object_type, object_id, action, rationale, actor, created_at
+                        FROM review_events WHERE object_id IN ({marks}) ORDER BY created_at""",
+                    tuple(object_ids),
+                ).fetchall()
+            ]
+            return result

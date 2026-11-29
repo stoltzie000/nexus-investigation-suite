@@ -1,0 +1,99 @@
+"""Local command-line entry point."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from nexus.store import PROGRAMS, Store
+
+
+def parser() -> argparse.ArgumentParser:
+    root = argparse.ArgumentParser(
+        prog="nexus",
+        description="Local-first tools for isolated Cold Case and Conspiracy databases.",
+    )
+    commands = root.add_subparsers(dest="command", required=True)
+
+    def program_arg(command: argparse.ArgumentParser) -> None:
+        command.add_argument("program", choices=sorted(PROGRAMS))
+        command.add_argument("--db", help="optional database path; defaults outside this repository")
+
+    init = commands.add_parser("init", help="initialize one program's separate local database")
+    program_arg(init)
+
+    record = commands.add_parser("add-record", help="create a record")
+    program_arg(record)
+    record.add_argument("--title", required=True)
+    record.add_argument("--kind", required=True)
+    record.add_argument("--description", default="")
+    record.add_argument("--jurisdiction", default="")
+    record.add_argument("--incident-date")
+
+    source = commands.add_parser("add-source", help="register a source")
+    program_arg(source)
+    source.add_argument("--title", required=True)
+    source.add_argument("--url", required=True)
+    source.add_argument("--publisher", default="")
+    source.add_argument("--publication-date")
+    source.add_argument("--event-date")
+    source.add_argument("--archive-url", default="")
+    source.add_argument("--sha256", default="")
+    source.add_argument("--notes", default="")
+
+    claim = commands.add_parser("add-claim", help="record a sourced or proposed claim")
+    program_arg(claim)
+    claim.add_argument("--record-id", required=True)
+    claim.add_argument("--statement", required=True)
+    claim.add_argument("--claim-type", required=True)
+    claim.add_argument("--status", default="unreviewed")
+
+    link = commands.add_parser("link-source", help="link a claim to a source")
+    program_arg(link)
+    link.add_argument("--claim-id", required=True)
+    link.add_argument("--source-id", required=True)
+    link.add_argument("--relation", required=True)
+    link.add_argument("--passage", default="")
+
+    show = commands.add_parser("show", help="show a record, claims, sources, and review history")
+    program_arg(show)
+    show.add_argument("--record-id", required=True)
+
+    return root
+
+
+def store_for(args: argparse.Namespace) -> Store:
+    return Store(args.program, Path(args.db) if args.db else None)
+
+
+def main() -> None:
+    args = parser().parse_args()
+    store = store_for(args)
+    try:
+        if args.command == "init":
+            store.initialize()
+            result = {"program": args.program, "database": str(store.path), "initialized": True}
+        elif args.command == "add-record":
+            result = {"record_id": store.add_record(
+                args.title, args.kind, args.description, args.jurisdiction, args.incident_date
+            )}
+        elif args.command == "add-source":
+            result = {"source_id": store.add_source(
+                args.title, args.url, args.publisher, args.publication_date, args.event_date,
+                args.archive_url, args.sha256, args.notes
+            )}
+        elif args.command == "add-claim":
+            result = {"claim_id": store.add_claim(
+                args.record_id, args.statement, args.claim_type, args.status
+            )}
+        elif args.command == "link-source":
+            store.link_source(args.claim_id, args.source_id, args.relation, args.passage)
+            result = {"linked": True, "claim_id": args.claim_id, "source_id": args.source_id}
+        else:
+            result = store.show_record(args.record_id)
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    except (OSError, ValueError) as error:
+        print(json.dumps({"error": str(error)}), file=sys.stderr)
+        raise SystemExit(2) from error
