@@ -9,6 +9,10 @@
 - Distinguish reported fact, official conclusion, lead, hypothesis, and counterevidence.
 - Avoid numerical confidence scores unless a validated method and calibration data exist.
 
+## Inference output
+
+The current analyzer compares only reviewed, source-linked claims inside the selected program. Shared words and citations are discovery aids, not corroboration. It does not infer identity, guilt, motive, or coordination. Reviewers must inspect primary sources, contradictory evidence, dates, and alternative explanations before adopting a proposed link.
+
 ## People and allegations
 
 - A system-generated connection is a research suggestion, never a determination that a person is involved.

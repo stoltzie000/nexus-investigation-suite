@@ -21,14 +21,15 @@ Pilot: GitHub issue #1, Cold Case Database pilot 001 — Tallahassee, September 
 - Prior assistant research encountered post-cutoff information. That makes the assistant's own run unsuitable as a blind trial. No post-cutoff answer was added to issue #1.
 - This branch starts the shared local storage core and command-line interface. The core records dated source metadata, claims, source relationships, and review events in separate SQLite files for each program.
 - Local RSS/Atom keyword monitoring is implemented on this branch. It stores matching feed items as reviewable candidate sources, preserves changed item snapshots, suppresses identical repeats, and logs each feed check. It is opt-in local polling, not a hosted daily service or general web search.
-- Candidate connection analysis, public contribution workflows, authentication, UI, and production hosting are not implemented.
+- A deterministic candidate-link baseline is implemented on this branch. It compares reviewed, source-linked claims inside the selected program, emits shared-source/text-overlap suggestions, and never changes claims or labels people. It is not a neural model.
+- Public contribution workflows, authentication, UI, and production hosting are not implemented.
 
 ## Build sequence
 
 1. Establish isolated Cold Case and Conspiracy datasets using a shared storage/provenance core.
 2. Add versioned source capture and a source register; keep publication/event/access dates distinct.
 3. Extend feed ingestion with versioned source capture, more approved public-source adapters, and a service/scheduler install path.
-4. Add candidate connection generation that cites exact source passages and offers alternatives; never auto-assign guilt, culpability, or person-of-interest status.
+4. Extend candidate-link analysis beyond lexical overlap with reviewed, source-grounded date/entity relationships and explicit alternatives; never auto-assign guilt, culpability, or person-of-interest status.
 5. Add review queues, duplicate/overlap detection, correction history, and jurisdiction-specific configurations.
 6. Add a public UI only after authentication, privacy, moderation, retention, and abuse controls are designed.
 7. Run the Dorothy Thomas cutoff exercise only with a clean, unexposed reviewer/model and a sealed answer key.

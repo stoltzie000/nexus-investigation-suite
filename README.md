@@ -36,6 +36,11 @@ Keep checking every 24 hours in a local process:
 
 Matches enter an unreviewed candidate queue. The monitor does not create claims or conclusions.
 
+After recording and reviewing source-backed claims, request candidate links inside that program only:
+
+    nexus review-claim cold-case --claim-id CLAIM_ID --status accepted --rationale "Checked the cited source"
+    nexus suggest-links cold-case
+
 See the command list:
 
     nexus --help
@@ -47,6 +52,7 @@ Database files default to the user's home folder under .nexus-investigation-suit
 - src/nexus/store.py — isolated SQLite storage and provenance relationships
 - src/nexus/cli.py — local command-line interface
 - src/nexus/monitor.py — HTTPS RSS/Atom polling and keyword matching
+- src/nexus/analysis.py — conservative, source-grounded candidate-link suggestions
 - docs/ARCHITECTURE.md — product and system boundaries
 - docs/SAFETY_AND_PROVENANCE.md — source, privacy, and review rules
 - PROJECT_STATE.md — current checkpoint and next build steps

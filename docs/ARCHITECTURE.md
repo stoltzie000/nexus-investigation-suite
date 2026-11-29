@@ -28,6 +28,10 @@ The CLI polls explicitly configured HTTPS RSS/Atom feeds. Each feed belongs to o
 
 This is not general web search and it does not crawl linked pages. Search-engine adapters, source-specific access terms, service installation, and hosted scheduling remain future work. Feed matches require human review and do not become claims automatically.
 
+## Candidate-link analysis
+
+The current deterministic baseline compares only human-reviewed claims with cited sources, and only within the selected program database. It proposes links for an identical source citation or a configurable number of shared terms. Every result is labeled candidate-only and lists the source references, shared terms, and limitations. It does not assign people, suspects, guilt, motive, or coordination. It does not change claim status or publish results. This is a transparent overlap heuristic, not a neural model; a later model adapter must use the same provenance and review contract.
+
 ## Future monitoring and inference
 
 Planned pipeline:

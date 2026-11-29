@@ -196,8 +196,8 @@ class Store:
         self.initialize()
         if claim_type not in CLAIM_TYPES:
             raise ValueError(f"claim_type must be one of: {', '.join(sorted(CLAIM_TYPES))}")
-        if status not in {"unreviewed", "accepted", "contested", "rejected", "withdrawn"}:
-            raise ValueError("invalid status")
+        if status != "unreviewed":
+            raise ValueError("new claims must start unreviewed; use review-claim after checking sources")
         if not statement.strip():
             raise ValueError("statement is required")
         claim_id = str(uuid.uuid4())
@@ -359,3 +359,44 @@ class Store:
             if cursor.rowcount == 0:
                 raise ValueError("monitor hit was not found in this program database")
             self._event(db,"monitor_hit",hit_id,status,rationale.strip())
+
+
+    def review_claim(self, claim_id: str, status: str, rationale: str = "") -> None:
+        self.initialize()
+        if status not in {"accepted", "contested", "rejected", "withdrawn"}:
+            raise ValueError("status must be accepted, contested, rejected, or withdrawn")
+        with self.connect() as db:
+            cursor = db.execute("UPDATE claims SET status=? WHERE id=?", (status, claim_id))
+            if cursor.rowcount == 0:
+                raise ValueError("claim was not found in this program database")
+            self._event(db, "claim", claim_id, status, rationale.strip())
+
+    def inference_corpus(self) -> list[dict]:
+        """Return reviewed claims and their cited sources from this database only."""
+        self.initialize()
+        with self.connect() as db:
+            rows = db.execute(
+                """SELECT c.id AS claim_id, c.record_id, r.title AS record_title,
+                          c.statement, c.claim_type, c.status,
+                          s.id AS source_id, s.title AS source_title, s.url,
+                          s.publication_date, cs.relation, cs.passage
+                   FROM claims c
+                   JOIN records r ON r.id=c.record_id
+                   JOIN claim_sources cs ON cs.claim_id=c.id
+                   JOIN sources s ON s.id=cs.source_id
+                   WHERE c.status IN ('accepted','contested')
+                   ORDER BY c.id, s.id, cs.relation"""
+            ).fetchall()
+            claims = {}
+            for row in rows:
+                item = claims.setdefault(row["claim_id"], {
+                    "claim_id": row["claim_id"], "record_id": row["record_id"],
+                    "record_title": row["record_title"], "statement": row["statement"],
+                    "claim_type": row["claim_type"], "status": row["status"], "sources": [],
+                })
+                item["sources"].append({
+                    "source_id": row["source_id"], "title": row["source_title"],
+                    "url": row["url"], "publication_date": row["publication_date"],
+                    "relation": row["relation"], "passage": row["passage"],
+                })
+            return list(claims.values())

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from nexus.store import PROGRAMS, Store
 from nexus.monitor import FeedMonitor
+from nexus.analysis import suggest_links
 
 
 def parser() -> argparse.ArgumentParser:
@@ -49,7 +50,6 @@ def parser() -> argparse.ArgumentParser:
     claim.add_argument("--record-id", required=True)
     claim.add_argument("--statement", required=True)
     claim.add_argument("--claim-type", required=True)
-    claim.add_argument("--status", default="unreviewed")
 
     link = commands.add_parser("link-source", help="link a claim to a source")
     program_arg(link)
@@ -87,6 +87,17 @@ def parser() -> argparse.ArgumentParser:
     review.add_argument("--status", choices=("reviewed","dismissed"), required=True)
     review.add_argument("--rationale", default="")
 
+    review_claim = commands.add_parser("review-claim", help="review a claim after checking its sources")
+    program_arg(review_claim)
+    review_claim.add_argument("--claim-id", required=True)
+    review_claim.add_argument("--status", choices=("accepted","contested","rejected","withdrawn"), required=True)
+    review_claim.add_argument("--rationale", required=True)
+
+    suggest = commands.add_parser("suggest-links", help="find source-grounded candidate links")
+    program_arg(suggest)
+    suggest.add_argument("--min-shared-terms", type=int, default=3)
+    suggest.add_argument("--limit", type=int, default=100)
+
     return root
 
 
@@ -112,7 +123,7 @@ def main() -> None:
             )}
         elif args.command == "add-claim":
             result = {"claim_id": store.add_claim(
-                args.record_id, args.statement, args.claim_type, args.status
+                args.record_id, args.statement, args.claim_type
             )}
         elif args.command == "link-source":
             store.link_source(args.claim_id, args.source_id, args.relation, args.passage)
@@ -133,6 +144,13 @@ def main() -> None:
         elif args.command == "review-hit":
             store.review_monitor_hit(args.hit_id,args.status,args.rationale)
             result = {"reviewed":args.hit_id,"status":args.status}
+        elif args.command == "review-claim":
+            store.review_claim(args.claim_id,args.status,args.rationale)
+            result = {"reviewed":args.claim_id,"status":args.status}
+        elif args.command == "suggest-links":
+            result = suggest_links(
+                store.inference_corpus(), args.min_shared_terms, args.limit
+            )
         else:
             result = store.show_record(args.record_id)
         print(json.dumps(result,indent=2,ensure_ascii=False))
