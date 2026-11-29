@@ -12,6 +12,7 @@ STOP_WORDS = {
     "through","under","very","were","what","when","where","which","while","with","would",
 }
 TOKEN_PATTERN = re.compile(r"[\w]{3,}", re.UNICODE)
+ALGORITHM_VERSION = "lexical-overlap-v1"
 
 
 def terms(text: str) -> set[str]:

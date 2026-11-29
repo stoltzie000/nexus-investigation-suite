@@ -9,7 +9,7 @@ from pathlib import Path
 
 from nexus.store import PROGRAMS, Store
 from nexus.monitor import FeedMonitor
-from nexus.analysis import suggest_links
+from nexus.analysis import ALGORITHM_VERSION, suggest_links
 
 
 def parser() -> argparse.ArgumentParser:
@@ -98,6 +98,25 @@ def parser() -> argparse.ArgumentParser:
     suggest.add_argument("--min-shared-terms", type=int, default=3)
     suggest.add_argument("--limit", type=int, default=100)
 
+    candidate_links = commands.add_parser(
+        "candidate-links", help="list persisted candidate links"
+    )
+    program_arg(candidate_links)
+    candidate_links.add_argument(
+        "--status", choices=("pending", "accepted", "rejected")
+    )
+    candidate_links.add_argument("--limit", type=int, default=100)
+
+    review_link = commands.add_parser(
+        "review-link", help="accept or reject a candidate link"
+    )
+    program_arg(review_link)
+    review_link.add_argument("--candidate-id", required=True)
+    review_link.add_argument(
+        "--status", choices=("accepted", "rejected"), required=True
+    )
+    review_link.add_argument("--rationale", required=True)
+
     return root
 
 
@@ -148,9 +167,22 @@ def main() -> None:
             store.review_claim(args.claim_id,args.status,args.rationale)
             result = {"reviewed":args.claim_id,"status":args.status}
         elif args.command == "suggest-links":
-            result = suggest_links(
+            suggestions = suggest_links(
                 store.inference_corpus(), args.min_shared_terms, args.limit
             )
+            result = store.save_candidate_links(
+                suggestions, ALGORITHM_VERSION
+            )
+        elif args.command == "candidate-links":
+            result = store.list_candidate_links(args.limit, args.status)
+        elif args.command == "review-link":
+            store.review_candidate_link(
+                args.candidate_id, args.status, args.rationale
+            )
+            result = {
+                "reviewed": args.candidate_id,
+                "status": args.status,
+            }
         else:
             result = store.show_record(args.record_id)
         print(json.dumps(result,indent=2,ensure_ascii=False))

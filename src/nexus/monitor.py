@@ -129,8 +129,9 @@ def child_text(element: ET.Element, *names: str) -> str:
     wanted = set(names)
     for child in element:
         if local_name(child.tag) in wanted:
-            if child.text and child.text.strip():
-                return child.text.strip()
+            text = " ".join(part.strip() for part in child.itertext() if part.strip())
+            if text:
+                return text
             if local_name(child.tag) == "link" and child.attrib.get("href"):
                 return child.attrib["href"].strip()
     return ""
@@ -141,11 +142,11 @@ def parse_feed(body: bytes) -> list[dict[str, str]]:
     entries = [item for item in root.iter() if local_name(item.tag) in {"item","entry"}]
     result = []
     for entry in entries:
-        title = child_text(entry,"title")
+        title = child_text(entry, "title")
         link = child_link(entry)
-        guid = child_text(entry,"guid","id")
-        published = child_text(entry,"pubdate","published","updated","date")
-        summary = child_text(entry,"description","summary","content","encoded")
+        guid = child_text(entry, "guid", "id")
+        published = child_text(entry, "pubdate", "published", "updated", "date")
+        summary = child_text(entry, "description", "summary", "content", "encoded")
         summary = html.unescape(re.sub(r"<[^>]*>"," ",summary))
         summary = re.sub(r"\s+"," ",summary).strip()
         parsed_link = urlparse(link)

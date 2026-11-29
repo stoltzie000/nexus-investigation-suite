@@ -40,7 +40,10 @@ After recording and reviewing source-backed claims, request candidate links insi
 
     nexus review-claim cold-case --claim-id CLAIM_ID --status accepted --rationale "Checked the cited source"
     nexus suggest-links cold-case
+    nexus candidate-links cold-case
+    nexus review-link cold-case --candidate-id CANDIDATE_ID --status rejected --rationale "The cited passages concern different events"
 
+Candidate links are stored with their source/term basis and algorithm version. They remain pending until explicitly accepted or rejected; reviewing a link does not change either claim.
 See the command list:
 
     nexus --help

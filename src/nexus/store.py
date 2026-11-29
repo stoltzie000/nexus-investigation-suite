@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import re
 import sqlite3
 import uuid
+from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
+from typing import Iterator
 from urllib.parse import urlparse
 
 PROGRAMS = {"cold-case", "conspiracy"}
@@ -69,8 +72,24 @@ CREATE TABLE IF NOT EXISTS monitor_runs (
  items_seen INTEGER NOT NULL DEFAULT 0, new_hits INTEGER NOT NULL DEFAULT 0,
  error_type TEXT NOT NULL DEFAULT '', started_at TEXT NOT NULL, finished_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS candidate_links (
+ id TEXT PRIMARY KEY,
+ claim_a_id TEXT NOT NULL REFERENCES claims(id) ON DELETE CASCADE,
+ claim_b_id TEXT NOT NULL REFERENCES claims(id) ON DELETE CASCADE,
+ kind TEXT NOT NULL,
+ source_basis_json TEXT NOT NULL,
+ basis_sha256 TEXT NOT NULL,
+ algorithm_version TEXT NOT NULL,
+ review_status TEXT NOT NULL DEFAULT 'pending'
+ CHECK(review_status IN ('pending','accepted','rejected')),
+ reviewer_rationale TEXT NOT NULL DEFAULT '',
+ created_at TEXT NOT NULL,
+ reviewed_at TEXT,
+ UNIQUE(claim_a_id,claim_b_id,algorithm_version,basis_sha256)
+);
 CREATE INDEX IF NOT EXISTS idx_monitor_hits_status ON monitor_hits(status,first_seen_at);
 CREATE INDEX IF NOT EXISTS idx_monitor_runs_feed ON monitor_runs(feed_id,finished_at);
+CREATE INDEX IF NOT EXISTS idx_candidate_links_review ON candidate_links(review_status,created_at);
 CREATE INDEX IF NOT EXISTS idx_claims_record ON claims(record_id);
 CREATE INDEX IF NOT EXISTS idx_sources_publication_date ON sources(publication_date);
 CREATE INDEX IF NOT EXISTS idx_events_object ON review_events(object_type, object_id, created_at);
@@ -109,12 +128,20 @@ class Store:
         self.program = program
         self.path = Path(path) if path else Path.home() / ".nexus-investigation-suite" / f"{program}.sqlite3"
 
-    def connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def connect(self) -> Iterator[sqlite3.Connection]:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         db = sqlite3.connect(self.path)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys = ON")
-        return db
+        try:
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
 
     def initialize(self) -> None:
         with self.connect() as db:
@@ -131,8 +158,8 @@ class Store:
                     )
             db.executescript(SCHEMA)
             db.execute("INSERT OR IGNORE INTO app_metadata VALUES('program', ?)", (self.program,))
-            db.execute("INSERT OR IGNORE INTO app_metadata VALUES('schema_version', '2')")
-            db.execute("UPDATE app_metadata SET value='2' WHERE key='schema_version'")
+            db.execute("INSERT OR IGNORE INTO app_metadata VALUES('schema_version', '3')")
+            db.execute("UPDATE app_metadata SET value='3' WHERE key='schema_version'")
 
     @staticmethod
     def _event(db: sqlite3.Connection, object_type: str, object_id: str,
@@ -400,3 +427,89 @@ class Store:
                     "relation": row["relation"], "passage": row["passage"],
                 })
             return list(claims.values())
+
+    def save_candidate_links(
+        self, suggestions: list[dict], algorithm_version: str
+    ) -> list[dict]:
+        """Persist source-grounded suggestions without changing claim review state."""
+        self.initialize()
+        if not algorithm_version.strip():
+            raise ValueError("algorithm_version is required")
+        saved = []
+        with self.connect() as db:
+            for suggestion in suggestions:
+                claim_ids = sorted((
+                    suggestion["claim_a"]["claim_id"],
+                    suggestion["claim_b"]["claim_id"],
+                ))
+                basis_json = json.dumps(
+                    suggestion["basis"], sort_keys=True, ensure_ascii=False
+                )
+                basis_sha256 = hashlib.sha256(basis_json.encode("utf-8")).hexdigest()
+                db.execute(
+                    """INSERT OR IGNORE INTO candidate_links
+                       (id,claim_a_id,claim_b_id,kind,source_basis_json,basis_sha256,
+                        algorithm_version,created_at)
+                       VALUES(?,?,?,?,?,?,?,?)""",
+                    (
+                        str(uuid.uuid4()), claim_ids[0], claim_ids[1],
+                        suggestion["kind"], basis_json, basis_sha256,
+                        algorithm_version, utc_now(),
+                    ),
+                )
+                row = db.execute(
+                    """SELECT * FROM candidate_links
+                       WHERE claim_a_id=? AND claim_b_id=? AND algorithm_version=?
+                         AND basis_sha256=?""",
+                    (*claim_ids, algorithm_version, basis_sha256),
+                ).fetchone()
+                item = dict(row)
+                item["source_basis"] = json.loads(item.pop("source_basis_json"))
+                saved.append(item)
+        return saved
+
+    def list_candidate_links(
+        self, limit: int = 100, status: str | None = None
+    ) -> list[dict]:
+        self.initialize()
+        if not 1 <= limit <= 500:
+            raise ValueError("limit must be from 1 to 500")
+        if status and status not in {"pending", "accepted", "rejected"}:
+            raise ValueError("invalid candidate-link status")
+        query = "SELECT * FROM candidate_links"
+        params: tuple = ()
+        if status:
+            query += " WHERE review_status=?"
+            params = (status,)
+        query += " ORDER BY created_at DESC LIMIT ?"
+        params += (limit,)
+        with self.connect() as db:
+            result = []
+            for row in db.execute(query, params):
+                item = dict(row)
+                item["source_basis"] = json.loads(item.pop("source_basis_json"))
+                result.append(item)
+            return result
+
+    def review_candidate_link(
+        self, candidate_id: str, status: str, rationale: str
+    ) -> None:
+        self.initialize()
+        if status not in {"accepted", "rejected"}:
+            raise ValueError("status must be accepted or rejected")
+        if not rationale.strip():
+            raise ValueError("review rationale is required")
+        with self.connect() as db:
+            cursor = db.execute(
+                """UPDATE candidate_links
+                   SET review_status=?,reviewer_rationale=?,reviewed_at=?
+                   WHERE id=?""",
+                (status, rationale.strip(), utc_now(), candidate_id),
+            )
+            if cursor.rowcount == 0:
+                raise ValueError(
+                    "candidate link was not found in this program database"
+                )
+            self._event(
+                db, "candidate_link", candidate_id, status, rationale.strip()
+            )

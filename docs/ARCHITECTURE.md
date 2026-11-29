@@ -30,7 +30,7 @@ This is not general web search and it does not crawl linked pages. Search-engine
 
 ## Candidate-link analysis
 
-The current deterministic baseline compares only human-reviewed claims with cited sources, and only within the selected program database. It proposes links for an identical source citation or a configurable number of shared terms. Every result is labeled candidate-only and lists the source references, shared terms, and limitations. It does not assign people, suspects, guilt, motive, or coordination. It does not change claim status or publish results. This is a transparent overlap heuristic, not a neural model; a later model adapter must use the same provenance and review contract.
+The current deterministic baseline compares only human-reviewed claims with cited sources, and only within the selected program database. It proposes links for an identical source citation or a configurable number of shared terms. Every result is stored with its source/term basis and algorithm version, then remains pending until explicitly accepted or rejected with reviewer rationale. Reviewing a candidate does not change either claim's status. It does not assign people, suspects, guilt, motive, or coordination, and it does not publish results. This is a transparent overlap heuristic, not a neural model; a later model adapter must use the same provenance and review contract.
 
 ## Future monitoring and inference
 
