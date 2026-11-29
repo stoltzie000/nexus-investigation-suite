@@ -269,7 +269,8 @@ class Store:
     def add_feed(self, name: str, url: str, keywords: list[str]) -> str:
         self.initialize()
         parsed = urlparse(url)
-        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.username
+                or parsed.password or parsed.port not in (None, 443)):
             raise ValueError("feed URL must be absolute HTTPS without credentials")
         cleaned = list(dict.fromkeys(term.strip().casefold() for term in keywords if term.strip()))
         if not name.strip() or not cleaned:

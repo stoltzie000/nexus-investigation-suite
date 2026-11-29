@@ -9,11 +9,11 @@ import json
 import re
 import socket
 import time
-import urllib.error
-import urllib.request
+import http.client
+import ssl
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 from nexus.store import Store
 
@@ -25,51 +25,90 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def assert_public_https(url: str) -> None:
+def resolve_public_https(url: str):
     parsed = urlparse(url)
     host = parsed.hostname
     if parsed.scheme != "https" or not host or parsed.username or parsed.password:
         raise ValueError("only absolute HTTPS feed URLs without credentials are allowed")
-    if parsed.port not in (None, 443):
+    try:
+        port = parsed.port or 443
+    except ValueError as error:
+        raise ValueError("invalid feed URL port") from error
+    if port != 443:
         raise ValueError("only the standard HTTPS port is allowed")
     try:
-        addresses = {ipaddress.ip_address(host)}
+        addresses = [ipaddress.ip_address(host)]
     except ValueError:
         try:
-            addresses = {
+            addresses = [
                 ipaddress.ip_address(item[4][0])
-                for item in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
-            }
+                for item in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+            ]
         except OSError as error:
             raise ValueError("feed host could not be resolved") from error
     if not addresses or any(not address.is_global for address in addresses):
         raise ValueError("feed host must resolve only to public IP addresses")
+    return parsed, list(dict.fromkeys(str(address) for address in addresses))
 
 
-class PublicHttpsRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, request, response, code, message, headers, new_url):
-        assert_public_https(new_url)
-        return super().redirect_request(request, response, code, message, headers, new_url)
+def request_feed_url(url: str):
+    parsed, addresses = resolve_public_https(url)
+    host = parsed.hostname
+    port = parsed.port or 443
+    target = parsed.path or "/"
+    if parsed.query:
+        target += "?" + parsed.query
+    last_error = None
+    for address in addresses:
+        connection = None
+        try:
+            raw_socket = socket.create_connection((address, port), timeout=TIMEOUT_SECONDS)
+            tls_socket = ssl.create_default_context().wrap_socket(
+                raw_socket, server_hostname=host
+            )
+            connection = http.client.HTTPConnection(host, port, timeout=TIMEOUT_SECONDS)
+            connection.sock = tls_socket
+            connection.request(
+                "GET",
+                target,
+                headers={
+                    "User-Agent": "NexusInvestigationSuite/0.1 (local public-feed monitor)",
+                    "Accept": "application/atom+xml, application/rss+xml, application/xml, text/xml",
+                },
+            )
+            response = connection.getresponse()
+            if response.status in {301, 302, 303, 307, 308}:
+                return response.status, response.getheader("Location"), b""
+            content_length = response.getheader("Content-Length")
+            if content_length and int(content_length) > MAX_FEED_BYTES:
+                raise ValueError("feed exceeds the 2 MiB size limit")
+            body = response.read(MAX_FEED_BYTES + 1)
+            return response.status, None, body
+        except (OSError, http.client.HTTPException) as error:
+            last_error = error
+        finally:
+            if connection:
+                connection.close()
+    raise ValueError("could not connect to the public feed host") from last_error
 
 
 def fetch_feed(url: str) -> bytes:
-    assert_public_https(url)
-    request = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "NexusInvestigationSuite/0.1 (local public-feed monitor)",
-            "Accept": "application/atom+xml, application/rss+xml, application/xml, text/xml",
-        },
-    )
-    opener = urllib.request.build_opener(PublicHttpsRedirectHandler())
-    with opener.open(request, timeout=TIMEOUT_SECONDS) as response:
-        body = response.read(MAX_FEED_BYTES + 1)
-    if len(body) > MAX_FEED_BYTES:
-        raise ValueError("feed exceeds the 2 MiB size limit")
-    if b"<!DOCTYPE" in body.upper() or b"<!ENTITY" in body.upper():
-        raise ValueError("feed declarations are not accepted")
-    return body
-
+    current = url
+    for _ in range(6):
+        status, redirect_to, body = request_feed_url(current)
+        if status in {301, 302, 303, 307, 308}:
+            if not redirect_to:
+                raise ValueError("feed redirect did not include a location")
+            current = urljoin(current, redirect_to)
+            continue
+        if status < 200 or status >= 300:
+            raise ValueError(f"feed returned HTTP {status}")
+        if len(body) > MAX_FEED_BYTES:
+            raise ValueError("feed exceeds the 2 MiB size limit")
+        if b"<!DOCTYPE" in body.upper() or b"<!ENTITY" in body.upper():
+            raise ValueError("feed declarations are not accepted")
+        return body
+    raise ValueError("feed exceeded the redirect limit")
 
 def local_name(tag: str) -> str:
     return tag.rsplit("}", 1)[-1].casefold()
@@ -161,7 +200,7 @@ class FeedMonitor:
                     "name":feed["name"],"status":"success",
                     "items_seen":item_count,"new_hits":new_hits,
                 })
-            except (OSError,ValueError,ET.ParseError,urllib.error.URLError) as error:
+            except (OSError,ValueError,ET.ParseError,http.client.HTTPException) as error:
                 error_type = type(error).__name__
                 self.store.record_monitor_run(
                     feed["id"],"error",item_count,new_hits,error_type,started_at
