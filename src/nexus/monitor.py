@@ -75,6 +75,17 @@ def local_name(tag: str) -> str:
     return tag.rsplit("}", 1)[-1].casefold()
 
 
+def child_link(element: ET.Element) -> str:
+    links = [child for child in element if local_name(child.tag) == "link"]
+    links.sort(key=lambda child: 0 if child.attrib.get("rel", "alternate").casefold() in {"", "alternate"} else 1)
+    for child in links:
+        if child.attrib.get("href"):
+            return child.attrib["href"].strip()
+        if child.text and child.text.strip():
+            return child.text.strip()
+    return ""
+
+
 def child_text(element: ET.Element, *names: str) -> str:
     wanted = set(names)
     for child in element:
@@ -92,13 +103,14 @@ def parse_feed(body: bytes) -> list[dict[str, str]]:
     result = []
     for entry in entries:
         title = child_text(entry,"title")
-        link = child_text(entry,"link")
+        link = child_link(entry)
         guid = child_text(entry,"guid","id")
         published = child_text(entry,"pubdate","published","updated","date")
         summary = child_text(entry,"description","summary","content","encoded")
         summary = html.unescape(re.sub(r"<[^>]*>"," ",summary))
         summary = re.sub(r"\s+"," ",summary).strip()
-        if title and link:
+        parsed_link = urlparse(link)
+        if title and parsed_link.scheme in {"http", "https"} and parsed_link.netloc:
             result.append({
                 "title":title[:500],"url":link,"guid":guid,
                 "published_text":published[:200],"summary":summary[:3000],
@@ -134,8 +146,8 @@ class FeedMonitor:
                         continue
                     canonical = json.dumps(entry,sort_keys=True,ensure_ascii=False)
                     digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-                    key_material = entry["guid"] or entry["url"] or digest
-                    entry_key = hashlib.sha256(key_material.encode("utf-8")).hexdigest()
+                    # Include the payload digest so a changed feed item is preserved as a new version.
+                    entry_key = digest
                     hit_id = self.store.save_monitor_hit(
                         feed["id"],entry_key,entry["title"],entry["url"],
                         entry["published_text"],entry["summary"],terms,digest,

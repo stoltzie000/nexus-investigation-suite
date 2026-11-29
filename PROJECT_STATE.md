@@ -20,7 +20,7 @@ Pilot: GitHub issue #1, Cold Case Database pilot 001 — Tallahassee, September 
 - Public issue #1 is a historical-source pilot with a February 20, 2024 cutoff. Leave it unchanged so the challenge is not spoiled.
 - Prior assistant research encountered post-cutoff information. That makes the assistant's own run unsuitable as a blind trial. No post-cutoff answer was added to issue #1.
 - This branch starts the shared local storage core and command-line interface. The core records dated source metadata, claims, source relationships, and review events in separate SQLite files for each program.
-- Local RSS/Atom keyword monitoring is implemented on this branch. It stores matched items in a program-specific review queue and logs each feed check. It is opt-in local polling, not a hosted daily service or general web search.
+- Local RSS/Atom keyword monitoring is implemented on this branch. It stores matching feed items as reviewable candidate sources, preserves changed item snapshots, suppresses identical repeats, and logs each feed check. It is opt-in local polling, not a hosted daily service or general web search.
 - Candidate connection analysis, public contribution workflows, authentication, UI, and production hosting are not implemented.
 
 ## Build sequence

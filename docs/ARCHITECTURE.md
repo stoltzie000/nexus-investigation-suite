@@ -24,7 +24,7 @@ Each application opens a different SQLite file. The database stores an applicati
 
 ## Local feed monitoring
 
-The CLI polls explicitly configured HTTPS RSS/Atom feeds. Each feed belongs to one program database and has its own keyword list. The monitor limits downloads to 2 MiB, uses a 20-second timeout, blocks non-public IP destinations and non-HTTPS redirects, and stores matching feed items as unreviewed candidates. Duplicate items are suppressed per feed and each check is logged. The default mode checks once; a local user can run a 24-hour polling loop.
+The CLI polls explicitly configured HTTPS RSS/Atom feeds. Each feed belongs to one program database and has its own keyword list. The monitor limits downloads to 2 MiB, uses a 20-second timeout, blocks non-public IP destinations and non-HTTPS redirects, and stores matching feed items as unreviewed candidates. Identical item snapshots are suppressed per feed; changed snapshots are retained as new versions, and each check is logged. The default mode checks once; a local user can run a 24-hour polling loop.
 
 This is not general web search and it does not crawl linked pages. Search-engine adapters, source-specific access terms, service installation, and hosted scheduling remain future work. Feed matches require human review and do not become claims automatically.
 

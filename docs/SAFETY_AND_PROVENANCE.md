@@ -23,6 +23,10 @@
 
 The platform cannot see what a law-enforcement agency has received unless the agency provides an authorized interface or publishes a status update. Do not tell users that a lead is redundant with police submissions based on guesswork. The MVP can detect overlap only within platform-held, authorized records. Do not route tips to law enforcement automatically.
 
+## Feed monitoring
+
+The local monitor polls only explicitly configured HTTPS RSS/Atom feeds. It checks that feed hosts resolve to public addresses, rechecks HTTPS redirects, limits response size and time, and stores only matching feed metadata and summaries. Feed content is unverified third-party material. Matches belong in a review queue; they are not facts. Do not use feeds that prohibit this access or reuse.
+
 ## Program separation
 
 Cold Case and Conspiracy records must never share a database, search index, embeddings collection, cache, or inference context. Shared software components may be reused. Program identifiers and access checks must be enforced at each storage boundary.
