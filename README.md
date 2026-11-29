@@ -9,7 +9,7 @@ The programs share source citations, dated claims, evidence links, review histor
 
 ## Current build
 
-Foundation release: local SQLite stores and a command-line interface for creating records, preserving source metadata, recording claims, and linking each claim to sources that support, contradict, or contextualize it. Python 3.11+; standard library only.
+Foundation release: local SQLite stores, source-linked claims, and local RSS/Atom keyword monitoring. Python 3.11+; no runtime third-party dependencies.
 
 This is an early local prototype. It does not crawl the web, run daily searches, infer suspects, accept public submissions, send tips to law enforcement, or provide authentication or a hosted service. Do not expose it to the internet or put sensitive case material in this public repository.
 
@@ -24,6 +24,18 @@ Initialize the two independent local databases:
     nexus init cold-case
     nexus init conspiracy
 
+Add an HTTPS RSS/Atom feed to one program and check it once:
+
+    nexus add-feed cold-case --name "Agency updates" --url "https://example.gov/feed.xml" --keywords "case phrase" "victim name"
+    nexus monitor cold-case
+    nexus hits cold-case
+
+Keep checking every 24 hours in a local process:
+
+    nexus monitor cold-case --loop --interval-hours 24
+
+Matches enter an unreviewed candidate queue. The monitor does not create claims or conclusions.
+
 See the command list:
 
     nexus --help
@@ -34,6 +46,7 @@ Database files default to the user's home folder under .nexus-investigation-suit
 
 - src/nexus/store.py — isolated SQLite storage and provenance relationships
 - src/nexus/cli.py — local command-line interface
+- src/nexus/monitor.py — HTTPS RSS/Atom polling and keyword matching
 - docs/ARCHITECTURE.md — product and system boundaries
 - docs/SAFETY_AND_PROVENANCE.md — source, privacy, and review rules
 - PROJECT_STATE.md — current checkpoint and next build steps

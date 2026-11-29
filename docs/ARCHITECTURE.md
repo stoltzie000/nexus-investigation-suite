@@ -22,6 +22,12 @@ The first implementation stores:
 
 Each application opens a different SQLite file. The database stores an application identity and refuses to open data under the wrong program key. The default files live outside the Git checkout in the user's home directory.
 
+## Local feed monitoring
+
+The CLI polls explicitly configured HTTPS RSS/Atom feeds. Each feed belongs to one program database and has its own keyword list. The monitor limits downloads to 2 MiB, uses a 20-second timeout, blocks non-public IP destinations and non-HTTPS redirects, and stores matching feed items as unreviewed candidates. Duplicate items are suppressed per feed and each check is logged. The default mode checks once; a local user can run a 24-hour polling loop.
+
+This is not general web search and it does not crawl linked pages. Search-engine adapters, source-specific access terms, service installation, and hosted scheduling remain future work. Feed matches require human review and do not become claims automatically.
+
 ## Future monitoring and inference
 
 Planned pipeline:

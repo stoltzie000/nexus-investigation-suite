@@ -20,13 +20,14 @@ Pilot: GitHub issue #1, Cold Case Database pilot 001 — Tallahassee, September 
 - Public issue #1 is a historical-source pilot with a February 20, 2024 cutoff. Leave it unchanged so the challenge is not spoiled.
 - Prior assistant research encountered post-cutoff information. That makes the assistant's own run unsuitable as a blind trial. No post-cutoff answer was added to issue #1.
 - This branch starts the shared local storage core and command-line interface. The core records dated source metadata, claims, source relationships, and review events in separate SQLite files for each program.
-- Daily web monitoring, inference, public contribution workflows, authentication, UI, and production hosting are not implemented.
+- Local RSS/Atom keyword monitoring is implemented on this branch. It stores matched items in a program-specific review queue and logs each feed check. It is opt-in local polling, not a hosted daily service or general web search.
+- Candidate connection analysis, public contribution workflows, authentication, UI, and production hosting are not implemented.
 
 ## Build sequence
 
 1. Establish isolated Cold Case and Conspiracy datasets using a shared storage/provenance core.
 2. Add versioned source capture and a source register; keep publication/event/access dates distinct.
-3. Add import adapters and scheduled monitoring for approved public feeds/search sources, with source terms and rate limits.
+3. Extend feed ingestion with versioned source capture, more approved public-source adapters, and a service/scheduler install path.
 4. Add candidate connection generation that cites exact source passages and offers alternatives; never auto-assign guilt, culpability, or person-of-interest status.
 5. Add review queues, duplicate/overlap detection, correction history, and jurisdiction-specific configurations.
 6. Add a public UI only after authentication, privacy, moderation, retention, and abuse controls are designed.
@@ -37,4 +38,5 @@ Pilot: GitHub issue #1, Cold Case Database pilot 001 — Tallahassee, September 
 - Do not publish nonpublic case files, tip contents, private contact details, or unsupported personal allegations.
 - Do not merge the Conspiracy Database into the Cold Case Database or share their records.
 - Do not claim public tips are redundant with police tips unless an agency has provided a usable, authorized status feed.
-- No local repository checkout was available in this workspace; changes are being prepared directly on this branch through the GitHub connection.
+- No local repository checkout is available in this workspace; changes are prepared directly on this branch through the GitHub connection.
+- Monitoring only polls user-configured HTTPS RSS/Atom feeds; it does not run automatically unless the local process is started.

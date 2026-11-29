@@ -50,6 +50,27 @@ CREATE TABLE IF NOT EXISTS review_events (
     action TEXT NOT NULL, rationale TEXT NOT NULL DEFAULT '',
     actor TEXT NOT NULL DEFAULT 'local-user', created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS feeds (
+ id TEXT PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL UNIQUE,
+ keywords_json TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+ created_at TEXT NOT NULL, last_checked_at TEXT
+);
+CREATE TABLE IF NOT EXISTS monitor_hits (
+ id TEXT PRIMARY KEY, feed_id TEXT NOT NULL REFERENCES feeds(id) ON DELETE CASCADE,
+ entry_key TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL,
+ published_text TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL DEFAULT '',
+ matched_terms_json TEXT NOT NULL, entry_sha256 TEXT NOT NULL,
+ first_seen_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'new'
+ CHECK(status IN ('new','reviewed','dismissed')), UNIQUE(feed_id,entry_key)
+);
+CREATE TABLE IF NOT EXISTS monitor_runs (
+ id TEXT PRIMARY KEY, feed_id TEXT NOT NULL REFERENCES feeds(id) ON DELETE CASCADE,
+ status TEXT NOT NULL CHECK(status IN ('success','error')),
+ items_seen INTEGER NOT NULL DEFAULT 0, new_hits INTEGER NOT NULL DEFAULT 0,
+ error_type TEXT NOT NULL DEFAULT '', started_at TEXT NOT NULL, finished_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_monitor_hits_status ON monitor_hits(status,first_seen_at);
+CREATE INDEX IF NOT EXISTS idx_monitor_runs_feed ON monitor_runs(feed_id,finished_at);
 CREATE INDEX IF NOT EXISTS idx_claims_record ON claims(record_id);
 CREATE INDEX IF NOT EXISTS idx_sources_publication_date ON sources(publication_date);
 CREATE INDEX IF NOT EXISTS idx_events_object ON review_events(object_type, object_id, created_at);
@@ -110,7 +131,8 @@ class Store:
                     )
             db.executescript(SCHEMA)
             db.execute("INSERT OR IGNORE INTO app_metadata VALUES('program', ?)", (self.program,))
-            db.execute("INSERT OR IGNORE INTO app_metadata VALUES('schema_version', '1')")
+            db.execute("INSERT OR IGNORE INTO app_metadata VALUES('schema_version', '2')")
+            db.execute("UPDATE app_metadata SET value='2' WHERE key='schema_version'")
 
     @staticmethod
     def _event(db: sqlite3.Connection, object_type: str, object_id: str,
@@ -242,3 +264,97 @@ class Store:
                 ).fetchall()
             ]
             return result
+
+
+    def add_feed(self, name: str, url: str, keywords: list[str]) -> str:
+        self.initialize()
+        parsed = urlparse(url)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError("feed URL must be absolute HTTPS without credentials")
+        cleaned = list(dict.fromkeys(term.strip().casefold() for term in keywords if term.strip()))
+        if not name.strip() or not cleaned:
+            raise ValueError("feed name and at least one keyword are required")
+        feed_id = str(uuid.uuid4())
+        try:
+            with self.connect() as db:
+                db.execute(
+                    """INSERT INTO feeds(id,name,url,keywords_json,created_at)
+                       VALUES(?,?,?,?,?)""",
+                    (feed_id,name.strip(),url,json.dumps(cleaned),utc_now()),
+                )
+        except sqlite3.IntegrityError as error:
+            raise ValueError("that feed URL is already registered in this program") from error
+        return feed_id
+
+    def list_feeds(self) -> list[dict]:
+        self.initialize()
+        with self.connect() as db:
+            result = []
+            for row in db.execute("SELECT * FROM feeds ORDER BY name COLLATE NOCASE"):
+                item = dict(row)
+                item["keywords"] = json.loads(item.pop("keywords_json"))
+                result.append(item)
+            return result
+
+    def save_monitor_hit(self, feed_id: str, entry_key: str, title: str, url: str,
+                         published_text: str, summary: str, matched_terms: list[str],
+                         entry_sha256: str) -> str | None:
+        hit_id = str(uuid.uuid4())
+        with self.connect() as db:
+            cursor = db.execute(
+                """INSERT OR IGNORE INTO monitor_hits
+                   (id,feed_id,entry_key,title,url,published_text,summary,
+                    matched_terms_json,entry_sha256,first_seen_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                (hit_id,feed_id,entry_key,title[:500],url,published_text[:200],
+                 summary[:3000],json.dumps(matched_terms),entry_sha256,utc_now()),
+            )
+            if cursor.rowcount == 0:
+                return None
+            self._event(db,"monitor_hit",hit_id,"discovered")
+        return hit_id
+
+    def record_monitor_run(self, feed_id: str, status: str, items_seen: int,
+                           new_hits: int, error_type: str, started_at: str) -> None:
+        if status not in {"success","error"}:
+            raise ValueError("invalid monitor run status")
+        finished_at = utc_now()
+        with self.connect() as db:
+            db.execute(
+                """INSERT INTO monitor_runs
+                   (id,feed_id,status,items_seen,new_hits,error_type,started_at,finished_at)
+                   VALUES(?,?,?,?,?,?,?,?)""",
+                (str(uuid.uuid4()),feed_id,status,items_seen,new_hits,error_type,started_at,finished_at),
+            )
+            db.execute("UPDATE feeds SET last_checked_at=? WHERE id=?",(finished_at,feed_id))
+
+    def list_monitor_hits(self, limit: int = 50, status: str | None = None) -> list[dict]:
+        self.initialize()
+        if not 1 <= limit <= 500:
+            raise ValueError("limit must be from 1 to 500")
+        if status and status not in {"new","reviewed","dismissed"}:
+            raise ValueError("invalid hit status")
+        query = "SELECT h.*,f.name AS feed_name FROM monitor_hits h JOIN feeds f ON f.id=h.feed_id"
+        params: tuple = ()
+        if status:
+            query += " WHERE h.status=?"
+            params = (status,)
+        query += " ORDER BY h.first_seen_at DESC LIMIT ?"
+        params += (limit,)
+        with self.connect() as db:
+            result = []
+            for row in db.execute(query,params):
+                item = dict(row)
+                item["matched_terms"] = json.loads(item.pop("matched_terms_json"))
+                result.append(item)
+            return result
+
+    def review_monitor_hit(self, hit_id: str, status: str, rationale: str = "") -> None:
+        self.initialize()
+        if status not in {"reviewed","dismissed"}:
+            raise ValueError("status must be reviewed or dismissed")
+        with self.connect() as db:
+            cursor = db.execute("UPDATE monitor_hits SET status=? WHERE id=?",(status,hit_id))
+            if cursor.rowcount == 0:
+                raise ValueError("monitor hit was not found in this program database")
+            self._event(db,"monitor_hit",hit_id,status,rationale.strip())
